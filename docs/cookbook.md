@@ -79,6 +79,110 @@ diagnostic tool or an OpenAI-compatible API, not the path Home Assistant uses.
 Bridging it anyway means writing another bridge, and on a modest CPU you lose
 the reason for trying.
 
+## Wrap another engine in Wyoming
+
+Wyoming is not HTTP and not JSON-RPC. It is a length-prefixed JSON event stream
+over a TCP socket. One connection, one request at a time, the server replies on
+the same socket. If your engine only speaks HTTP or a command line, a bridge is
+the fifty lines below.
+
+### The four things every bridge needs
+
+1. **`describe`** must be answered first. Home Assistant sends it when the
+   integration starts and builds its entities from the reply. Answer with an
+   `info` event declaring the program name, the model and the languages. No
+   `describe` reply, no integration.
+2. **A fresh state per connection.** Do not keep audio buffers or partial text
+   at module level; a retry on the same object corrupts the next request.
+3. **An explicit terminal event.** For ASR it is `transcript`, for TTS
+   `audio-stop`. Silence leaves Home Assistant waiting until its timeout.
+4. **An error event, not an exception.** If the engine fails, send `error` with
+   a message. Dropping the socket makes Home Assistant log a generic
+   disconnect instead of the real cause.
+
+### ASR direction
+
+The client sends one `transcribe` event, then `audio-start` (rate, width,
+channels), a series of `audio-chunk`, then `audio-stop`. You collect the PCM,
+hand 16 kHz mono 16-bit to the engine, and reply with a single `transcript`
+event containing the text and the language.
+
+```python
+from wyoming.asr import Transcribe, Transcript
+from wyoming.audio import AudioChunk, AudioStart, AudioStop
+from wyoming.info import AsrModel, AsrProgram, Attribution, Describe, Info
+from wyoming.server import AsyncEventHandler, AsyncServer
+
+# ponytail: one connection at a time, a lock per connection; the reference CPU
+# already saturates with a single transcription, parallel workers would not help.
+class Handler(AsyncEventHandler):
+    async def handle_event(self, event):
+        if Describe.is_type(event.type):
+            await self.write_event(INFO.event())
+            return True
+        if Transcribe.is_type(event.type):
+            self.pcm = bytearray()
+            return True
+        if AudioStart.is_type(event.type):
+            start = AudioStart.from_event(event)
+            self.rate, self.width, self.channels = start.rate, start.width, start.channels
+            return True
+        if AudioChunk.is_type(event.type):
+            self.pcm += AudioChunk.from_event(event).audio
+            return True
+        if AudioStop.is_type(event.type):
+            text = await asyncio.to_thread(run_engine, bytes(self.pcm))
+            await self.write_event(Transcript(text=text).event())
+            return True
+        return True
+
+await AsyncServer.from_uri("tcp://0.0.0.0:10300").run(lambda *a, **kw: Handler(INFO, *a, **kw))
+```
+
+`run_engine` is yours: a subprocess call to the compiled binary, an HTTP POST,
+whatever the engine exposes. Keep it blocking and wrap it in `asyncio.to_thread`,
+so the event loop stays free while the CPU works.
+
+The `info` event must name the languages, or Home Assistant filters the model
+out of the picker:
+
+```python
+INFO = Info(asr=[AsrProgram(
+    name="my-engine", description="Parakeet via my-engine",
+    attribution=Attribution(name="me", url="https://example.org"),
+    installed=True, version="1.0",
+    models=[AsrModel(name="parakeet-tdt-0.6b-v3", description="Parakeet",
+                     attribution=Attribution(name="NVIDIA", url=""),
+                     installed=True, languages=["fr", "en"], version="v3")],
+)])
+```
+
+### TTS direction
+
+The client sends one `synthesize` event carrying `text` and `voice`. You reply
+with `audio-start` (rate, width, channels), as many `audio-chunk` as you like,
+then `audio-stop`. PCM only: 16-bit mono, any rate, but declare the rate you
+actually produce.
+
+Two traps, both measured on this chain. Splitting the text into sentences only
+helps if the engine is slower than real time; otherwise it damages prosody for
+nothing. And `supports_synthesize_streaming` must be `False` in the `info`
+event: at `True`, Home Assistant serves a WAV of unknown length that the
+Android Companion app refuses to play.
+
+### Test it without Home Assistant
+
+`scripts/selftest.py` is a working Wyoming client for both directions. Point it
+at your bridge:
+
+```sh
+/opt/ha-voice/venv/bin/python scripts/selftest.py tcp://127.0.0.1:10200 tcp://127.0.0.1:10300
+```
+
+It prints the `describe` content, then round-trips a sentence through TTS and
+back through ASR. If your bridge answers that, Home Assistant will accept it.
+
+
 ## Change STT thread count
 
 ```sh
