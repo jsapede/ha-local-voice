@@ -7,11 +7,11 @@ installer, one end-to-end self-test.
 Measured on an Intel i5-9500T (4 vCPU, 8 GB): 10 seconds of audio transcribed in
 614 ms, speech synthesised 2.4x faster than real time.
 
-Both roles have a working alternative shipped in this repository, with their own
-scripts: **NeMo-Speech.cpp** for transcription (AVX2 or Vulkan build) and
-**Qwen3-TTS** for synthesis. They are optional and not enabled by default,
-because on this hardware both are slower than the defaults. See
-[Choosing an engine](#choosing-an-engine).
+Both roles can be run another way, with scripts shipped here. For transcription,
+**NeMo-Speech.cpp** executes the same Parakeet TDT 0.6B v3 model through a
+compiled ggml runtime (AVX2 or Vulkan) instead of ONNX Runtime. For synthesis,
+**Qwen3-TTS** is a different, more natural and much slower model. Neither is
+enabled by default. See [Choosing an engine](#choosing-an-engine).
 
 ## What you get
 
@@ -23,8 +23,9 @@ because on this hardware both are slower than the defaults. See
 Both services run as systemd units, start on boot, and are consumed by Home
 Assistant as two standard Wyoming integrations.
 
-Alternatives available in this repository: `cpu-asr` / `vulkan-asr` builds of
-NeMo-Speech.cpp instead of onnx-asr, and Qwen3-TTS instead of Pocket TTS.
+Alternatives available in this repository: NeMo-Speech.cpp (same Parakeet model,
+different runtime) instead of onnx-asr, and Qwen3-TTS (different model) instead
+of Pocket TTS.
 
 ## Architecture
 
@@ -112,22 +113,27 @@ nothing.
 
 ## Choosing an engine
 
-| Role | Default | Alternative | Wyoming |
-|---|---|---|---|
-| STT | onnx-asr, port 10300 | NeMo-Speech.cpp (cpu-asr, vulkan-asr) | **none** |
-| TTS | Pocket TTS, port 10200 | Qwen3-TTS | port 10200, bridge included |
+| Role | Model | Default runtime | Alternative runtime | Wyoming |
+|---|---|---|---|---|
+| STT | Parakeet TDT 0.6B v3 | onnx-asr + ONNX Runtime/OpenVINO, port 10300 | NeMo-Speech.cpp (ggml, cpu-asr or vulkan-asr) | **none** for the alternative |
+| TTS | Pocket TTS 100M | pocket-tts binary, port 10200 | Qwen3-TTS 0.6B (different model) | port 10200, bridge included |
 
 The TTS alternative ships with its Wyoming bridge (`scripts/wyoming_qwen_tts.py`)
 and drops into Home Assistant exactly like the default, on the same port.
 
-The STT alternative ships **without** a Wyoming bridge, because the build
+The STT alternative runs **the same Parakeet TDT 0.6B v3 weights** through a
+different runtime. It ships **without** a Wyoming bridge, because the build
 produces a command-line binary and an OpenAI-compatible API, not a Wyoming
 server. There is no Home Assistant integration path for it as-is.
 
 Neither alternative is installed by default, and for good reason: on the
 reference hardware both are slower than the default choice.
 
-### NeMo-Speech.cpp (alternative STT)
+### NeMo-Speech.cpp (alternative runtime, same model)
+
+Same Parakeet TDT 0.6B v3 model, executed by a compiled ggml binary instead of
+Python plus ONNX Runtime. Useful to compare runtimes, or on a machine where the
+OpenVINO plugin cannot load.
 
 A compiled, Python-free transcription binary:
 

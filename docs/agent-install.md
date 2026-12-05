@@ -60,8 +60,8 @@ nothing.
 ## Engine choices, and how to adapt them
 
 **Transcription.** `onnx-asr` with the OpenVINO plugin is the default and the
-fastest on CPU. NeMo-Speech.cpp exists as an option to get a standalone binary;
-it does not speak Wyoming:
+fastest on CPU. NeMo-Speech.cpp runs the same Parakeet model through a compiled
+ggml binary; it does not speak Wyoming:
 
 ```sh
 ./scripts/build_nemo_asr.sh --list
