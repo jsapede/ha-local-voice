@@ -7,6 +7,12 @@ installer, one end-to-end self-test.
 Measured on an Intel i5-9500T (4 vCPU, 8 GB): 10 seconds of audio transcribed in
 614 ms, speech synthesised 2.4x faster than real time.
 
+Both roles have a working alternative shipped in this repository, with their own
+scripts: **NeMo-Speech.cpp** for transcription (AVX2 or Vulkan build) and
+**Qwen3-TTS** for synthesis. They are optional and not enabled by default,
+because on this hardware both are slower than the defaults. See
+[Choosing an engine](#choosing-an-engine).
+
 ## What you get
 
 | Role | Model | Runtime | Wyoming port |
@@ -16,6 +22,9 @@ Measured on an Intel i5-9500T (4 vCPU, 8 GB): 10 seconds of audio transcribed in
 
 Both services run as systemd units, start on boot, and are consumed by Home
 Assistant as two standard Wyoming integrations.
+
+Alternatives available in this repository: `cpu-asr` / `vulkan-asr` builds of
+NeMo-Speech.cpp instead of onnx-asr, and Qwen3-TTS instead of Pocket TTS.
 
 ## Architecture
 
