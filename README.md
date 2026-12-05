@@ -18,6 +18,47 @@ Le STT transcrit 10 secondes d'audio en 614 ms. Le TTS produit l'audio 2,4 fois
 plus vite que le temps réel. Les chiffres complets et les essais écartés sont
 dans `docs/measurements.md`.
 
+## Choisir un autre moteur
+
+Deux moteurs alternatifs sont fournis, avec leurs scripts. Ils ne sont pas
+installés par défaut, et pour cause : sur le matériel de référence, les deux
+sont plus lents que le choix par défaut.
+
+**NeMo-Speech.cpp**, moteur de transcription compilé :
+
+```sh
+sudo ./scripts/build_nemo_asr.sh --list
+sudo ./scripts/build_nemo_asr.sh --preset cpu-asr     # AVX2 selon le CPU
+sudo ./scripts/build_nemo_asr.sh --preset vulkan-asr  # GPU Vulkan
+```
+
+Il produit un binaire autonome, sans Python. Il ne parle pas Wyoming : c'est un
+outil de diagnostic ou une API compatible OpenAI, pas le chemin utilisé par Home
+Assistant. Comptez 1 521 ms sur 10 s d'audio contre 614 ms pour la chaîne
+OpenVINO par défaut.
+
+**Qwen3-TTS**, moteur de synthèse :
+
+```sh
+sudo ./scripts/install_qwen_tts.sh
+sudo systemctl disable --now wyoming-pocket-tts   # libère le port 10200
+```
+
+Le rendu français est le meilleur de nos essais, la vitesse ne l'est pas : un
+facteur 3 entre durée d'audio et temps de calcul, soit 13 secondes pour 4,3
+secondes de parole. Sur un petit CPU, le dialogue devient inutilisable. Ce
+script s'adresse à une machine dotée d'un CPU récent ou d'un GPU.
+
+Les deux moteurs de synthèse écoutent sur le même port, ils sont exclusifs.
+
+## Accélérateurs matériels
+
+Sur le i5-9500T de référence et son iGPU UHD 630, Vulkan et OpenVINO GPU perdent
+tous les deux contre le CPU, en transcription comme en synthèse. Ces mesures ne
+prédisent rien pour un autre processeur, un autre iGPU ou un GPU dédié : elles
+décrivent une machine datée de 2017, pas une règle générale. La méthode pour
+mesurer chez vous est dans `docs/benchmarks-igpu.md`.
+
 ## Installation
 
 ```sh
@@ -100,12 +141,19 @@ le français dans le binaire de cette version. Le catalogue français se limite 
 
 ```
 install.sh                     installation complète, idempotente
+AGENTS.md                      procédure pour un agent qui installe seul
 scripts/wyoming_asr.py         serveur Wyoming de transcription
 scripts/wyoming_pocket_tts.py  pont Wyoming vers Pocket TTS
+scripts/wyoming_qwen_tts.py    pont Wyoming vers Qwen3-TTS (option lente)
+scripts/install_qwen_tts.sh    installation de Qwen3-TTS
+scripts/build_nemo_asr.sh      compilation de NeMo-Speech.cpp (cpu ou vulkan)
 scripts/selftest.py            test bout en bout des deux services
-systemd/                       trois unités, une par processus
+systemd/                       unités, une par processus
 docs/home-assistant.md         configuration côté Home Assistant
+docs/cookbook.md               recettes : voix, ports, retour en arrière
+docs/benchmarks-igpu.md        mesures matérielles et méthode
 docs/measurements.md           mesures et choix techniques
+skills/ha-local-voice/         skill prête à charger par un agent
 ```
 
 ## Crédits et licences

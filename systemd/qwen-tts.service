@@ -1,0 +1,18 @@
+[Unit]
+Description=Qwen3-TTS server (0.6B custom_voice, CPU)
+Documentation=https://github.com/ServeurpersoCom/qwentts.cpp
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=/opt/ha-voice/qwentts.cpp/build
+ExecStart=/opt/ha-voice/qwentts.cpp/build/tts-server \
+  --model /opt/ha-voice/qwentts-models/qwen-talker-0.6b-customvoice-Q4_K_M.gguf \
+  --codec /opt/ha-voice/qwentts-models/qwen-tokenizer-12hz-Q8_0.gguf \
+  --device CPU --lang french --host 127.0.0.1 --port 8082
+Restart=always
+RestartSec=10
+
+[Install]
+WantedBy=multi-user.target
