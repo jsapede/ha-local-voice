@@ -1,170 +1,243 @@
-# Chaîne vocale locale pour Home Assistant
+# ha-local-voice
 
-Transcription et synthèse vocale en local, branchées sur Home Assistant par le
-protocole Wyoming. Pas de cloud, pas de GPU, pas de clé API. Deux services
-systemd, un script d'installation, un autotest.
+Local speech-to-text and text-to-speech for Home Assistant, exposed over the
+Wyoming protocol. No cloud, no GPU, no API key. Two systemd services, one
+installer, one end-to-end self-test.
 
-Testé sur Debian 13 et Ubuntu 24.04, x86_64 avec AVX2, 2 Go de RAM, 1,5 Go de
-disque. Développé sur un i5-9500T (4 vCPU) avec 8 Go.
+Measured on an Intel i5-9500T (4 vCPU, 8 GB): 10 seconds of audio transcribed in
+614 ms, speech synthesised 2.4x faster than real time.
 
-## Ce que ça installe
+## What you get
 
-| Rôle | Modèle | Runtime | Port Wyoming |
+| Role | Model | Runtime | Wyoming port |
 |---|---|---|---|
 | STT | Parakeet TDT 0.6B v3 (int8) | ONNX Runtime + OpenVINO, CPU | 10300 |
-| TTS | Pocket TTS 100M, voix `estelle` | binaire Rust, CPU | 10200 |
+| TTS | Pocket TTS 100M, voice `estelle` | standalone Rust binary, CPU | 10200 |
 
-Le STT transcrit 10 secondes d'audio en 614 ms. Le TTS produit l'audio 2,4 fois
-plus vite que le temps réel. Les chiffres complets et les essais écartés sont
-dans `docs/measurements.md`.
+Both services run as systemd units, start on boot, and are consumed by Home
+Assistant as two standard Wyoming integrations.
 
-## Choisir un autre moteur
+## Architecture
 
-Deux moteurs alternatifs sont fournis, avec leurs scripts. Ils ne sont pas
-installés par défaut, et pour cause : sur le matériel de référence, les deux
-sont plus lents que le choix par défaut.
+```
+Home Assistant --Wyoming/TCP 10300--> wyoming_asr.py --+--> onnx-asr (Parakeet)
+                                                       +--> ONNX Runtime + OpenVINO
 
-**NeMo-Speech.cpp**, moteur de transcription compilé :
-
-```sh
-sudo ./scripts/build_nemo_asr.sh --list
-sudo ./scripts/build_nemo_asr.sh --preset cpu-asr     # AVX2 selon le CPU
-sudo ./scripts/build_nemo_asr.sh --preset vulkan-asr  # GPU Vulkan
+Home Assistant --Wyoming/TCP 10200--> wyoming_pocket_tts.py --HTTP--> pocket-tts serve
+                                                                      (127.0.0.1:8090)
 ```
 
-Il produit un binaire autonome, sans Python. Il ne parle pas Wyoming : c'est un
-outil de diagnostic ou une API compatible OpenAI, pas le chemin utilisé par Home
-Assistant. Comptez 1 521 ms sur 10 s d'audio contre 614 ms pour la chaîne
-OpenVINO par défaut.
+Two protocols are involved. Home Assistant only speaks Wyoming, a TCP event
+protocol. Pocket TTS only speaks HTTP. The bridge in the middle translates one
+into the other; it is about 160 lines and holds no model.
 
-**Qwen3-TTS**, moteur de synthèse :
+## Requirements
 
-```sh
-sudo ./scripts/install_qwen_tts.sh
-sudo systemctl disable --now wyoming-pocket-tts   # libère le port 10200
-```
+- Debian 13 or Ubuntu 24.04, x86_64
+- A CPU exposing AVX2 (`grep -m1 avx2 /proc/cpuinfo`)
+- 2 GB of RAM, 1.5 GB of free disk on `/opt`
+- Root access
+- No GPU, no NPU, no prior Python knowledge
 
-Le rendu français est le meilleur de nos essais, la vitesse ne l'est pas : un
-facteur 3 entre durée d'audio et temps de calcul, soit 13 secondes pour 4,3
-secondes de parole. Sur un petit CPU, le dialogue devient inutilisable. Ce
-script s'adresse à une machine dotée d'un CPU récent ou d'un GPU.
+The standard Pocket TTS binary requires AVX2. On an older CPU, take the `-v2`
+archive (SSE4.2) from the Pocket TTS releases and set `POCKET_ARCHIVE`
+accordingly in `install.sh`.
 
-Les deux moteurs de synthèse écoutent sur le même port, ils sont exclusifs.
-
-## Accélérateurs matériels
-
-Sur le i5-9500T de référence et son iGPU UHD 630, Vulkan et OpenVINO GPU perdent
-tous les deux contre le CPU, en transcription comme en synthèse. Ces mesures ne
-prédisent rien pour un autre processeur, un autre iGPU ou un GPU dédié : elles
-décrivent une machine datée de 2017, pas une règle générale. La méthode pour
-mesurer chez vous est dans `docs/benchmarks-igpu.md`.
-
-## Installation
+## Quick start
 
 ```sh
-git clone https://github.com/<compte>/ha-local-voice.git
+git clone https://github.com/jsapede/ha-local-voice.git
 cd ha-local-voice
 sudo ./install.sh
+/opt/ha-voice/venv/bin/python /opt/ha-voice/src/scripts/selftest.py
 ```
 
-Tout s'installe sous `/opt/ha-voice`. Relancer le script met à jour sans casser
-l'existant. Pour n'installer qu'une moitié :
+`install.sh` is idempotent: running it again updates without breaking an
+existing install. Everything lands under `/opt/ha-voice`.
+
+To install only one half:
 
 ```sh
 sudo ./install.sh --asr
 sudo ./install.sh --tts
 ```
 
-Comptez 640 Mo de téléchargement pour le modèle de transcription et 24 Mo pour
-le binaire de synthèse. Le premier démarrage du serveur TTS récupère son modèle
-depuis Hugging Face.
+Expect about 640 MB of download for the transcription model and 24 MB for the
+TTS binary; the TTS server fetches its own model from Hugging Face on first
+start. A full install takes five to ten minutes on a decent link.
 
-## Branchement dans Home Assistant
+## Home Assistant wiring
 
-1. Paramètres, Appareils et services, Ajouter une intégration, **Wyoming**
-2. Hôte : l'IP de la machine, port **10300** pour la transcription
-3. Même chose avec le port **10200** pour la synthèse
-4. Paramètres, Assistants vocaux : rattachez `stt.onnx_asr` et `tts.pocket_tts`
-   au pipeline utilisé
+1. Settings, Devices and services, Add integration, **Wyoming**
+2. Host: this machine's IP, port **10300** for transcription
+3. Repeat with port **10200** for synthesis
+4. Settings, Voice assistants: attach `stt.onnx_asr` and `tts.pocket_tts` to the
+   pipeline you actually use
 
-La marche à suivre détaillée, avec le réglage de l'agent de conversation pour
-qu'il produise des phrases courtes, est dans `docs/home-assistant.md`.
+The Companion app picks its own pipeline in its own settings. Editing a pipeline
+in Home Assistant has no effect if the app points at a different one.
 
-## Vérifier que ça marche
+Full walkthrough, including the conversation-agent tuning that decides perceived
+latency: [`docs/home-assistant.md`](docs/home-assistant.md).
+
+## Verifying
 
 ```sh
 /opt/ha-voice/venv/bin/python /opt/ha-voice/src/scripts/selftest.py
 ```
 
-Le script interroge les deux services en Wyoming, demande une phrase au TTS,
-puis renvoie l'audio obtenu au STT. Sortie attendue :
+The script speaks real Wyoming to both services, asks the TTS for a sentence,
+feeds the resulting audio back to the STT, and checks that text comes out.
+Expected output:
 
 ```
-tcp://127.0.0.1:10200 : TTS pocket-tts | voix estelle | streaming=False
-tcp://127.0.0.1:10300 : ASR onnx-asr | langues en,es,fr,de,bg…
-TTS : 3.00 s d'audio à 24000 Hz
-ASR : « Bonjour, ceci est un test de la chaîne vocale locale. »
-OK : chaîne complète opérationnelle
+tcp://127.0.0.1:10200 : TTS pocket-tts | voice estelle | streaming=False
+tcp://127.0.0.1:10300 : ASR onnx-asr | languages en,es,fr,de,bg...
+TTS : 3.00 s of audio at 24000 Hz
+ASR : "Bonjour, ceci est un test de la chaine vocale locale."
+OK: full chain operational
 ```
 
-## Dépannage
+`systemctl is-active` is not a verification. A unit can be `active` and serve
+nothing.
 
-**Le service TTS ne démarre pas, `Illegal instruction`.** Le binaire standard
-exige AVX2. Sur un CPU plus ancien, prenez l'archive `-v2` (SSE4.2) dans les
-releases de Pocket TTS et ajustez `POCKET_ARCHIVE` dans `install.sh`.
+## Choosing an engine
 
-**`pthread_setaffinity_np failed ... mask: {3}` au chargement du modèle.** ONNX
-Runtime n'arrive pas à placer ses threads dans un conteneur LXC. Le message est
-bruyant mais sans effet : le modèle se charge et les mesures de latence restent
-celles attendues. Réglez `ASR_THREADS` sur 2, jamais sur le nombre de vCPU.
+Two alternative engines ship with their scripts. Neither is installed by
+default, and for good reason: on the reference hardware both are slower than the
+default choice.
 
-**Le dialogue reste muet sur Android alors que le test de voix fonctionne.**
-Vérifiez que `supports_synthesize_streaming` vaut `False` dans la réponse
-`Describe` du pont. À `True`, Home Assistant sert un WAV dont l'en-tête annonce
-une taille inconnue, et l'application Companion refuse de le lire.
+### NeMo-Speech.cpp (alternative STT)
 
-**Rien ne sort du premier coup côté HA.** Lisez `/api/error_log` avant de
-toucher aux services : l'erreur vient souvent de l'agent de conversation, pas de
-la chaîne vocale.
+A compiled, Python-free transcription binary:
 
-## Ce que le dépôt ne couvre pas
-
-L'accélération matérielle. Aucun des deux projets ne prend OpenVINO pour le TTS,
-et sur un iGPU faible les backends Vulkan et OpenVINO GPU mesurés ici sont plus
-lents que le CPU. Les chiffres sont dans `docs/measurements.md`.
-
-Le clonage de voix. Pocket TTS le propose, mais l'encodeur n'est pas fourni pour
-le français dans le binaire de cette version. Le catalogue français se limite à
-`estelle`.
-
-## Arborescence
-
-```
-install.sh                     installation complète, idempotente
-AGENTS.md                      procédure pour un agent qui installe seul
-scripts/wyoming_asr.py         serveur Wyoming de transcription
-scripts/wyoming_pocket_tts.py  pont Wyoming vers Pocket TTS
-scripts/wyoming_qwen_tts.py    pont Wyoming vers Qwen3-TTS (option lente)
-scripts/install_qwen_tts.sh    installation de Qwen3-TTS
-scripts/build_nemo_asr.sh      compilation de NeMo-Speech.cpp (cpu ou vulkan)
-scripts/selftest.py            test bout en bout des deux services
-systemd/                       unités, une par processus
-docs/home-assistant.md         configuration côté Home Assistant
-docs/cookbook.md               recettes : voix, ports, retour en arrière
-docs/benchmarks-igpu.md        mesures matérielles et méthode
-docs/measurements.md           mesures et choix techniques
-skills/ha-local-voice/         skill prête à charger par un agent
+```sh
+sudo ./scripts/build_nemo_asr.sh --list
+sudo ./scripts/build_nemo_asr.sh --preset cpu-asr     # AVX2, CPU only
+sudo ./scripts/build_nemo_asr.sh --preset vulkan-asr  # any Vulkan GPU
 ```
 
-## Crédits et licences
+It produces a standalone binary. **It does not speak Wyoming**, so Home
+Assistant cannot consume it as-is: it is a diagnostic tool or an
+OpenAI-compatible API, not a drop-in replacement for the default STT. Measured
+at 1 521 ms per 10 seconds of audio, against 614 ms for the default OpenVINO
+path.
 
-Le code de ce dépôt est sous MIT (voir `LICENSE`). Les composants appelés
-gardent leur licence :
+### Qwen3-TTS (alternative TTS)
 
-- [onnx-asr](https://github.com/istupakov/onnx-asr) (MIT) et le modèle
-  [Parakeet TDT 0.6B v3](https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3) de
-  NVIDIA (CC-BY-4.0)
+```sh
+sudo ./scripts/install_qwen_tts.sh
+sudo systemctl disable --now wyoming-pocket-tts   # frees port 10200
+```
+
+The best French rendering of everything we tested, and the slowest: a factor of
+3 between audio duration and compute time, meaning 13 seconds of work for 4.3
+seconds of speech. On a small CPU the dialogue becomes unusable. This script
+targets a machine with a recent CPU or a GPU.
+
+Both TTS engines listen on port 10200 and both bridges expose the same Wyoming
+service. They are mutually exclusive.
+
+## Performance
+
+Reference hardware: i5-9500T, 4 vCPU, 8 GB, Debian 13, unprivileged LXC, no GPU.
+
+| Measurement | Result |
+|---|---|
+| STT, 10 s of audio, 2 threads | 614 ms (8.07x real time) |
+| STT, short utterance | 535 to 577 ms |
+| STT model load | 11.7 s |
+| TTS, resident server, `--quantize` | 1 195 ms for 2.92 s of audio (2.44x) |
+| TTS, full Wyoming bridge | 1 755 ms for 3.56 s of audio (2.03x) |
+| TTS, CLI, cold start | 3 459 ms for 5.84 s of audio (1.69x) |
+
+The detailed tables, the thread sweep, and every rejected alternative are in
+[`docs/measurements.md`](docs/measurements.md).
+
+## Hardware acceleration
+
+On the reference i5-9500T and its UHD 630 iGPU, Vulkan and OpenVINO GPU both lose
+against the CPU, for transcription and for synthesis alike. **These numbers
+predict nothing for another CPU, another iGPU, or a discrete GPU.** They describe
+a 2017-era integrated GPU, not a general rule. Vulkan helped for the first few
+hundred milliseconds, then lost ground as the audio got longer.
+
+How to measure your own machine, and why the numbers do not transfer:
+[`docs/benchmarks-igpu.md`](docs/benchmarks-igpu.md).
+
+## Not covered
+
+**Voice cloning.** Pocket TTS supports it, but the encoder is not shipped for
+French in this build. The French catalogue contains a single voice, `estelle`.
+
+**Streaming TTS.** `supports_synthesize_streaming` must stay `False`. With it at
+`True`, Home Assistant serves a WAV whose header declares an unknown size, and
+the Android Companion app refuses to play it, while the web UI voice test works
+fine. See Troubleshooting.
+
+## Repository layout
+
+```
+install.sh                     full install, idempotent
+docs/agent-install.md         procedure for an agent installing unattended
+scripts/wyoming_asr.py         Wyoming STT server
+scripts/wyoming_pocket_tts.py  Wyoming bridge to Pocket TTS
+scripts/wyoming_qwen_tts.py    Wyoming bridge to Qwen3-TTS (slow option)
+scripts/install_qwen_tts.sh    Qwen3-TTS installation
+scripts/build_nemo_asr.sh      NeMo-Speech.cpp build (cpu or vulkan)
+scripts/selftest.py            end-to-end test of both services
+systemd/                       one unit per process
+docs/home-assistant.md         Home Assistant side configuration
+docs/cookbook.md               recipes: voices, ports, rollback
+docs/benchmarks-igpu.md        hardware measurements and method
+docs/measurements.md           measurements and design decisions
+skills/ha-local-voice/         ready-to-load agent skill
+```
+
+## Troubleshooting
+
+**TTS unit dies on `Illegal instruction`.** The standard binary needs AVX2. Use
+the `-v2` (SSE4.2) archive and adjust `POCKET_ARCHIVE` in `install.sh`.
+
+**`pthread_setaffinity_np failed ... mask: {3}` while loading the STT model.**
+ONNX Runtime cannot place its threads inside an LXC container. The message is
+noisy but harmless: the model loads and latency stays as measured. Keep
+`ASR_THREADS` at 2, never the vCPU count.
+
+**The dialogue is silent on Android while the voice test works.** Check that
+`supports_synthesize_streaming` is `False` in the bridge `Describe` response. At
+`True`, Home Assistant hands out a WAV with an unknown-length header and the
+Companion app refuses it.
+
+**Nothing works in Home Assistant on the first try.** Read `/api/error_log`
+before touching the services. The failure is usually in the conversation agent,
+not in the voice chain.
+
+**A Wyoming entry stays `not_loaded`.** The port is closed or the service is
+down. Check `journalctl -u wyoming-asr`, `journalctl -u wyoming-pocket-tts`, and
+`ss -lntp | grep 103` on the host.
+
+## Documentation
+
+- [`docs/home-assistant.md`](docs/home-assistant.md) - wiring, pipeline, conversation agent
+- [`docs/cookbook.md`](docs/cookbook.md) - change voice, move a port, swap engines, roll back
+- [`docs/measurements.md`](docs/measurements.md) - numbers and rejected options
+- [`docs/benchmarks-igpu.md`](docs/benchmarks-igpu.md) - acceleration results, and how to reproduce them
+- [`docs/agent-install.md`](docs/agent-install.md) - unattended install by an automated agent
+
+## Credits and licenses
+
+Code in this repository is MIT (see `LICENSE`). The components it calls keep
+their own licenses:
+
+- [onnx-asr](https://github.com/istupakov/onnx-asr) (MIT) and NVIDIA's
+  [Parakeet TDT 0.6B v3](https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3)
+  model (CC-BY-4.0)
 - [wyoming-onnx-asr](https://github.com/tboby/wyoming-onnx-asr) (MIT)
-- [Pocket TTS](https://github.com/kyutai-labs/pocket-tts) de Kyutai (MIT) et ses
-  voix, dont les licences sont détaillées sur
+- [Pocket TTS](https://github.com/kyutai-labs/pocket-tts) from Kyutai (MIT) and
+  its voices, licensed separately on
   [kyutai/tts-voices](https://huggingface.co/kyutai/tts-voices)
+- [Qwen3-TTS](https://huggingface.co/Qwen/Qwen3-TTS-12Hz-0.6B-CustomVoice)
+  (Apache-2.0), through
+  [qwentts.cpp](https://github.com/ServeurpersoCom/qwentts.cpp)
+- [NeMo-Speech.cpp](https://github.com/NVIDIA/NeMo-Speech.cpp) (Apache-2.0)

@@ -1,27 +1,27 @@
 #!/usr/bin/env python3
-"""Pont Wyoming vers Qwen3-TTS (option lente, voir docs/measurements.md).
+"""Wyoming bridge to Qwen3-TTS (slow option, see docs/measurements.md).
 
-Home Assistant parle Wyoming, `tts-server` de qwentts.cpp expose une API HTTP
-compatible OpenAI. Ce pont traduit les deux.
+Home Assistant speaks Wyoming; qwentts.cpp `tts-server` exposes an
+OpenAI-compatible HTTP API. This bridge translates between the two.
 
-Le texte est découpé par phrase et chaque phrase part dès qu'elle est prête.
-Qwen génère chaque phrase isolément et ajoute son propre silence en tête et en
-queue, jusqu'à 1,2 seconde mesurée : on rogne ce silence puis on insère une
-respiration fixe, sans quoi le débit devient irrégulier.
+Text is split into sentences and each one is sent as soon as it is ready. Qwen
+generates every sentence in isolation and adds its own leading and trailing
+silence, up to 1.2 seconds measured: we trim that silence, then insert a fixed
+breath, otherwise the delivery becomes uneven.
 
-Sur un petit CPU, comptez un facteur 3 entre la durée d'audio et le temps de
-calcul. Ce moteur n'est proposé que pour une machine disposant de vraies
-ressources ; sur le matériel de référence il rend le dialogue inutilisable.
+On a small CPU expect a factor of 3 between audio duration and compute time.
+This engine is offered for a machine with real resources; on the reference
+hardware it makes the dialogue unusable.
 
-`supports_synthesize_streaming` reste FAUX : avec le drapeau à True, Home
-Assistant sert un WAV dont l'en-tête annonce une taille inconnue et
-l'application Android Companion refuse de le lire.
+`supports_synthesize_streaming` stays FALSE: with the flag at True, Home
+Assistant serves a WAV whose header declares an unknown size, and the Android
+Companion app refuses to play it.
 
-Variables d'environnement :
-    QWEN_TTS_URL  endpoint de tts-server  (défaut http://127.0.0.1:8082/v1/audio/speech)
-    QWEN_VOICE    voix                    (défaut vivian)
-    QWEN_BREATH_MS respiration entre phrases (défaut 200)
-    WYOMING_URI   écoute Wyoming          (défaut tcp://0.0.0.0:10200)
+Environment variables:
+    QWEN_TTS_URL   tts-server endpoint    (default http://127.0.0.1:8082/v1/audio/speech)
+    QWEN_VOICE     voice                  (default vivian)
+    QWEN_BREATH_MS silence between sentences (default 200)
+    WYOMING_URI    Wyoming listen address (default tcp://0.0.0.0:10200)
 """
 
 import asyncio
@@ -64,7 +64,7 @@ INFO = Info(
             voices=[
                 TtsVoice(
                     name=VOICE,
-                    description="Voix française Qwen3-TTS",
+                    description="Qwen3-TTS French voice",
                     attribution=ATTRIBUTION,
                     installed=True,
                     languages=["fr"],
@@ -92,14 +92,14 @@ def split_sentences(text: str) -> list[str]:
 
 
 def trim_silence(pcm: bytes, width: int, margin_ms: int = 80) -> bytes:
-    """Retire le silence de tête et de queue en gardant une marge."""
+    """Remove leading and trailing silence while keeping a margin."""
     if width != 2:
         return pcm
     samples = array("h", pcm)
     peak = max((abs(s) for s in samples), default=0)
     if peak == 0:
         return pcm
-    threshold = max(peak // 20, 200)  # environ -26 dB sous le pic, plancher anti-souffle
+    threshold = max(peak // 20, 200)  # about -26 dB below peak, floor against hiss
     start = next((i for i in range(len(samples)) if abs(samples[i]) >= threshold), 0)
     end = next(
         (i for i in range(len(samples) - 1, -1, -1) if abs(samples[i]) >= threshold),
@@ -136,8 +136,8 @@ class QwenTtsHandler(AsyncEventHandler):
         for index, sentence in enumerate(split_sentences(request.text)):
             try:
                 wav_bytes = await asyncio.to_thread(synthesize, sentence, voice)
-            except Exception as err:  # le client Wyoming attend une réponse
-                logging.error("synthèse échouée (segment %d) : %s", index + 1, err)
+            except Exception as err:  # the Wyoming client expects a reply
+                logging.error("synthesis failed (segment %d): %s", index + 1, err)
                 break
 
             with wave.open(io.BytesIO(wav_bytes)) as wav:
@@ -172,7 +172,7 @@ async def main() -> None:
         level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s"
     )
     server = AsyncServer.from_uri(URI)
-    logging.info("Ready on %s → %s (voix %s)", URI, TTS_URL, VOICE)
+    logging.info("Ready on %s -> %s (voice %s)", URI, TTS_URL, VOICE)
     await server.run(partial(QwenTtsHandler, INFO))
 
 

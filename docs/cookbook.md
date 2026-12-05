@@ -1,10 +1,9 @@
 # Cookbook
 
-Recettes courtes pour les cas qui reviennent. Chaque commande suppose une
-installation dans `/opt/ha-voice` et un shell root sur la machine qui héberge
-les modèles.
+Short recipes for recurring tasks. Every command assumes the default install in
+`/opt/ha-voice` and a root shell on the machine hosting the models.
 
-## Voir ce qui tourne
+## See what is running
 
 ```sh
 systemctl status wyoming-asr pocket-tts wyoming-pocket-tts --no-pager
@@ -12,63 +11,62 @@ ss -lntp | grep -E ':10300|:10200|:8090'
 journalctl -u wyoming-pocket-tts -n 30 --no-pager
 ```
 
-## Changer la voix
+## Change the voice
 
-Pocket TTS ne publie qu'une voix française, `estelle`. Pour une autre langue,
-le modèle et la voix changent ensemble :
+Pocket TTS publishes a single French voice, `estelle`. For another language, the
+model and the voice change together:
 
 ```sh
-# dans systemd/pocket-tts.service, remplacez les deux options
+# in systemd/pocket-tts.service, replace both options
 --language german --default-voice juergen
 ```
 
-Puis, dans `systemd/wyoming-pocket-tts.service`, alignez `POCKET_VOICE` sur le
-nouveau nom et déclarez la langue du `TtsVoice` (`languages=["de"]`). Un nom de
-voix inconnu fait échouer le serveur au démarrage, pas à la première requête.
+Then align `POCKET_VOICE` in `systemd/wyoming-pocket-tts.service` on the new
+name, and declare the language of the `TtsVoice` entry (`languages=["de"]`). An
+unknown voice name makes the server fail at startup, not at the first request.
 
-Pour le français avec une voix clonée, exportez d'abord l'échantillon :
+For French with a cloned voice, export the sample first:
 
 ```sh
-/opt/ha-voice/pocket-tts/pocket-tts export-voice ma-voix.wav ma-voix.safetensors
+/opt/ha-voice/pocket-tts/pocket-tts export-voice my-voice.wav my-voice.safetensors
 ```
 
-puis passez `--default-voice /opt/ha-voice/ma-voix.safetensors`.
+then pass `--default-voice /opt/ha-voice/my-voice.safetensors`.
 
-## Déplacer un port
+## Move a port
 
-Trois endroits à garder cohérents : l'option d'écoute du serveur, la variable
-`WYOMING_URI` du pont, et l'entrée Wyoming dans Home Assistant.
+Three places must stay consistent: the server's listen option, the bridge
+`WYOMING_URI`, and the Wyoming entry in Home Assistant.
 
 ```sh
 systemctl edit wyoming-pocket-tts   # WYOMING_URI=tcp://0.0.0.0:10201
 systemctl restart wyoming-pocket-tts
 ```
 
-Ajoutez ensuite une nouvelle entrée Wyoming côté Home Assistant, puis retirez
-l'ancienne. Une entrée désactivée qui pointe vers un port fermé remplit le
-journal d'erreurs toutes les quelques minutes.
+Add a new Wyoming entry in Home Assistant afterwards, then remove the old one. A
+disabled entry pointing at a closed port fills the log every few minutes.
 
-## Remplacer Pocket TTS par Qwen3-TTS
+## Swap Pocket TTS for Qwen3-TTS
 
-À ne faire que si votre CPU tient le facteur 1. Sur le matériel de référence,
-Qwen produit 4,3 s d'audio en 13 s.
+Only worth doing if your CPU holds the real-time factor. On the reference
+hardware, Qwen produces 4.3 s of audio in 13 s.
 
 ```sh
 sudo /opt/ha-voice/src/scripts/install_qwen_tts.sh
 ```
 
-Les deux moteurs veulent le port 10200 et le pont Wyoming porte le même nom.
-Désactivez d'abord l'ancien, sinon `systemd` refuse de lier le port :
+Both engines want port 10200 and use the same Wyoming service name. Disable the
+old one first, otherwise systemd cannot bind the port:
 
 ```sh
 systemctl disable --now wyoming-pocket-tts
 ```
 
-Côté Home Assistant, l'entité change de nom (`tts.qwen3_tts` au lieu de
-`tts.pocket_tts`) : rattachez-la au pipeline. Le retour en arrière reprend les
-deux commandes dans l'autre sens.
+In Home Assistant the entity changes name (`tts.qwen3_tts` instead of
+`tts.pocket_tts`): attach it to the pipeline. Rolling back is the same two
+commands in the other direction.
 
-## Compiler NeMo-Speech.cpp
+## Build NeMo-Speech.cpp
 
 ```sh
 sudo /opt/ha-voice/src/scripts/build_nemo_asr.sh --list
@@ -76,33 +74,33 @@ sudo /opt/ha-voice/src/scripts/build_nemo_asr.sh --preset cpu-asr
 sudo /opt/ha-voice/src/scripts/build_nemo_asr.sh --preset vulkan-asr
 ```
 
-Le binaire sort dans `build/<preset>/bin/`. Il ne parle pas Wyoming : c'est un
-outil de diagnostic ou une API compatible OpenAI, pas le chemin utilisé par
-Home Assistant. Pour le brancher malgré tout, il faut un pont, et vous perdez
-l'intérêt de l'opération sur un CPU modeste.
+The binary lands in `build/<preset>/bin/`. It does not speak Wyoming: it is a
+diagnostic tool or an OpenAI-compatible API, not the path Home Assistant uses.
+Bridging it anyway means writing another bridge, and on a modest CPU you lose
+the reason for trying.
 
-## Changer le nombre de threads du STT
+## Change STT thread count
 
 ```sh
 systemctl edit wyoming-asr   # Environment=ASR_THREADS=3
 systemctl restart wyoming-asr
 ```
 
-Ne mettez jamais le nombre de vCPU. Dans un conteneur LXC, ONNX Runtime réserve
-tout le cpuset et les performances chutent : mesuré 707 ms à 2 threads contre
-1 043 ms à 4 sur le même audio.
+Never set the vCPU count. Inside an LXC container, ONNX Runtime reserves the
+whole cpuset and throughput drops: measured 707 ms at 2 threads against 1 043 ms
+at 4 on the same audio.
 
-## Vérifier après une modification
+## Verify after any change
 
 ```sh
 /opt/ha-voice/venv/bin/python /opt/ha-voice/src/scripts/selftest.py
 ```
 
-Le script échoue si l'un des deux services ne répond pas, si le TTS ne rend pas
-d'audio, ou si la transcription ne retrouve rien. C'est le contrôle à lancer
-avant de dire qu'une modification est terminée.
+The script fails if either service does not answer, if the TTS returns no audio,
+or if no text comes back from transcription. Run it before calling a change
+done.
 
-## Repartir de zéro
+## Start over
 
 ```sh
 systemctl disable --now wyoming-asr pocket-tts wyoming-pocket-tts wyoming-qwen-tts qwen-tts
@@ -111,15 +109,14 @@ rm -f /etc/systemd/system/{wyoming-asr,pocket-tts,wyoming-pocket-tts,qwen-tts,wy
 systemctl daemon-reload
 ```
 
-Supprimez ensuite les deux entrées Wyoming côté Home Assistant. Les fichiers
-sont tous sous `/opt/ha-voice`, rien d'autre n'est écrit sur le système.
+Then delete both Wyoming entries in Home Assistant. Every file lives under
+`/opt/ha-voice`; nothing else is written on the system.
 
-## Le disque se remplit
+## Disk filling up
 
-Le modèle de transcription pèse 640 Mo, le venv 359 Mo, Pocket TTS 24 Mo plus
-son modèle téléchargé dans `hf-cache`. Si vous avez testé Qwen, ses poids
-occupent 855 Mo de plus dans `qwentts-models`. Supprimez ce dossier si vous ne
-l'utilisez pas :
+The transcription model weighs 640 MB, the venv 359 MB, Pocket TTS 24 MB plus
+its downloaded model in `hf-cache`. If you tested Qwen, its weights take another
+855 MB in `qwentts-models`. Delete that directory when unused:
 
 ```sh
 du -sh /opt/ha-voice/*

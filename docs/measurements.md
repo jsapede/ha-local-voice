@@ -1,103 +1,100 @@
-# Mesures et choix techniques
+# Measurements and design decisions
 
-Toutes les valeurs viennent de mesures faites sur un i5-9500T (4 vCPU, 8 Go,
-Debian 13, LXC non privilégié), sans GPU et sans NPU. Elles ne se transposent
-pas telles quelles à un autre processeur.
+Every value here was measured on an i5-9500T (4 vCPU, 8 GB, Debian 13,
+unprivileged LXC), with no GPU and no NPU. They do not transfer as-is to another
+processor.
 
-## Transcription : Parakeet TDT 0.6B v3
+## Transcription: Parakeet TDT 0.6B v3
 
-Extraits de 10 secondes, quantification int8, plugin OpenVINO sur CPU, par
-nombre de threads ONNX Runtime :
+10-second clips, int8 quantisation, OpenVINO plugin on CPU, by ONNX Runtime
+thread count:
 
-| Threads | Extrait 1 | Extrait 2 |
+| Threads | Clip 1 | Clip 2 |
 |---|---|---|
 | 1 | 1 284 ms | 2 880 ms |
 | 2 | 707 ms | 1 658 ms |
 | 3 | 776 ms | 1 484 ms |
 | 4 | 1 043 ms | 1 926 ms |
 
-Deux threads donnent le meilleur temps tout en laissant deux cœurs aux autres
-conteneurs. Ne mettez jamais le nombre de vCPU : ONNX Runtime échoue à placer ses
-threads dans un cgroup LXC et prend tout le cpuset.
+Two threads give the best latency while leaving two cores to other containers.
+Never use the vCPU count: ONNX Runtime fails to place its threads inside an LXC
+cgroup and grabs the whole cpuset.
 
-Comparaison des runtimes sur le même extrait :
+Runtime comparison on the same clip:
 
-| Runtime | Temps | Facteur temps réel |
+| Runtime | Time | Real-time factor |
 |---|---|---|
-| NeMo-Speech.cpp, CPU | 1 521 ms | 3,7 |
-| ONNX Runtime + OpenVINO int8, 2 threads | 614 ms | 8,07 |
+| NeMo-Speech.cpp, CPU | 1 521 ms | 3.7 |
+| ONNX Runtime + OpenVINO int8, 2 threads | 614 ms | 8.07 |
 
-Le chargement du modèle prend 11,7 s. En service, sur un vocal court : 535, 561
-et 577 ms.
+Model load takes 11.7 s. In service, on a short utterance: 535, 561 and 577 ms.
 
-### Pourquoi OpenVINO sur CPU
+### Why OpenVINO on CPU
 
-Le plugin ne change pas le jeu d'instructions, il fusionne le graphe. Sur CPU il
-donne 41 % de mieux que ONNX Runtime seul au-delà de 5 secondes d'audio, à
-égalité en dessous. Sur l'iGPU (UHD 630), le device GPU se compile et transcrit
-correctement mais reste derrière le CPU. Le NPU n'existe pas sur cette machine,
-`/dev/accel` est absent.
+The plugin does not change the instruction set, it fuses the graph. On CPU it
+gives 41% over plain ONNX Runtime beyond 5 seconds of audio, and parity below.
+On the iGPU (UHD 630) the GPU device compiles and transcribes correctly but
+stays behind the CPU. There is no NPU on this machine; `/dev/accel` is absent.
 
-## Synthèse : Pocket TTS 100M
+## Synthesis: Pocket TTS 100M
 
-Même phrase de 68 caractères, voix `estelle`, modèle `french` standard :
+Same 68-character sentence, voice `estelle`, standard `french` model:
 
-| Configuration | Temps | Audio produit | Facteur temps réel |
+| Configuration | Time | Audio produced | Real-time factor |
 |---|---|---|---|
-| CLI, sans quantization | 3 459 ms | 5 840 ms | 1,69 |
-| CLI, `french_24l` | 13 426 ms | 5 680 ms | 0,42 |
-| Serveur résident, sans quantization | 1 923 ms | 2,92 s | 1,52 |
-| Serveur résident, `--quantize` | 1 195 ms | 2,92 s | 2,44 |
-| Pont Wyoming complet | 1 755 ms | 3,56 s | 2,03 |
+| CLI, no quantisation | 3 459 ms | 5 840 ms | 1.69 |
+| CLI, `french_24l` | 13 426 ms | 5 680 ms | 0.42 |
+| Resident server, no quantisation | 1 923 ms | 2.92 s | 1.52 |
+| Resident server, `--quantize` | 1 195 ms | 2.92 s | 2.44 |
+| Full Wyoming bridge | 1 755 ms | 3.56 s | 2.03 |
 
-La variante `french_24l` double le nombre de couches et coûte quatre fois plus
-cher par pas de génération. À l'écoute, elle ne change pas le timbre, seulement
-des détails de prosodie. Écartée.
+The `french_24l` variant doubles the layer count and costs four times more per
+generation step. By ear it changes no timbre, only prosody detail. Rejected.
 
-Le mode résident gagne sur le CLI parce que le modèle reste chargé entre les
-requêtes. C'est la raison d'être des unités systemd : un binaire relancé à chaque
-appel repaie le chargement.
+Resident mode beats the CLI because the model stays loaded between requests.
+That is the whole reason for the systemd units: a binary restarted on every call
+pays the load again.
 
-Aucun support OpenVINO dans Pocket TTS, le dépôt n'en contient pas une seule
-occurrence. L'int8 est le seul levier disponible, il apporte 38 %.
+Pocket TTS has no OpenVINO support, the repository does not contain a single
+occurrence. Int8 is the only available lever, and it brings 38%.
 
-## Ce qui a été écarté, et pourquoi
+## What was rejected, and why
 
-**Qwen3-TTS 0.6B.** Meilleur rendu français de la série d'essais, mais un RTF de
-3,0 à 3,2 sur ce CPU : 13 secondes de calcul pour 4,3 secondes d'audio. Le
-découpage par phrase, le rognage des silences, la respiration fixe et deux
-instances en parallèle n'ont pas sorti de ce plafond, la dernière piste
-apportant 7 % de débit pour le double de mémoire.
+**Qwen3-TTS 0.6B.** Best French rendering of the whole test series, but a
+real-time factor of 3.0 to 3.2 on this CPU: 13 seconds of compute for 4.3
+seconds of audio. Sentence splitting, silence trimming, a fixed breath and two
+parallel instances never broke that ceiling; the last idea bought 7% throughput
+for twice the memory.
 
-**Piper, Kokoro, Supertonic.** Plus rapides, mais écartés à l'écoute : accent et
-liaisons jugés mauvais en français. Kokoro ne propose qu'une voix française,
-notée B-, entraînée sur moins de 11 heures.
+**Piper, Kokoro, Supertonic.** Faster, but rejected on listening: accent and
+liaisons judged poor in French. Kokoro ships a single French voice, rated B-,
+trained on under 11 hours of audio.
 
-**Soprano et LinnetTTS.** Anglais seulement. LinnetTTS ne publie pas non plus
-l'encodeur qui crée une voix à partir d'un enregistrement.
+**Soprano and LinnetTTS.** English only. LinnetTTS also does not release the
+encoder that turns a recording into a voice.
 
-**Conversion de voix (RVC, OpenVoice).** Un convertisseur transfère le timbre et
-conserve la prosodie et la prononciation du moteur source : les défauts de
-départ traversent la conversion.
+**Voice conversion (RVC, OpenVoice).** A converter transfers timbre and keeps
+the source engine's prosody and pronunciation: the original defects survive the
+conversion.
 
-**Vulkan et OpenVINO GPU.** Trois mesures convergentes sur cette machine : le
-backend Vulkan pour l'ASR (rtfx 2,31 contre 3,71 en CPU), OpenVINO GPU pour
-l'ASR, Vulkan pour un décodeur TTS (197 ms par trame contre 110 en CPU). Quand
-les trois perdent, l'accélérateur n'est pas le bon levier.
+**Vulkan and OpenVINO GPU.** Three converging measurements on this machine:
+Vulkan for ASR (rtfx 2.31 against 3.71 on CPU), OpenVINO GPU for ASR, Vulkan for
+a TTS decoder (197 ms per frame against 110 on CPU). When all three lose, the
+accelerator is not the right lever.
 
-## Le pont Wyoming
+## The Wyoming bridge
 
-Pocket TTS expose `POST /tts` en multipart et rend un WAV complet en 24 kHz mono
-16 bits. Le pont le convertit en événements Wyoming : `AudioStart`, des
-`AudioChunk` de 8 Ko, `AudioStop`.
+Pocket TTS exposes `POST /tts` as multipart and returns a complete WAV at 24 kHz
+mono 16-bit. The bridge converts it into Wyoming events: `AudioStart`, 8 KB
+`AudioChunk`s, `AudioStop`.
 
-Pas de découpage par phrase, contrairement à ce qu'exigeait Qwen : à 2,4 fois le
-temps réel, la latence vient de la génération complète et non de son
-ordonnancement. Découper abîmerait la prosodie sans rien gagner.
+No sentence splitting, unlike what Qwen required: at 2.4x real time the latency
+comes from the full generation, not from its scheduling. Splitting would damage
+prosody and gain nothing.
 
-`supports_synthesize_streaming` reste à `False`. Avec ce drapeau à `True`, Home
-Assistant sert un WAV dont l'en-tête annonce une taille inconnue. L'application
-Android Companion refuse alors de le lire : au logcat, `tts-start` est suivi de
-`run-end` trois millisecondes plus tard, sans `tts-end` ni trace de lecture. Le
-test de voix de l'interface web fonctionne pourtant dans cette configuration,
-d'où la confusion possible.
+`supports_synthesize_streaming` stays `False`. With that flag at `True`, Home
+Assistant serves a WAV whose header declares an unknown size. The Android
+Companion app then refuses to play it: in logcat, `tts-start` is followed by
+`run-end` three milliseconds later, with no `tts-end` and no playback trace. The
+web UI voice test keeps working in that configuration, hence the possible
+confusion.

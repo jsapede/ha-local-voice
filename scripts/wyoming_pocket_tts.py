@@ -1,25 +1,24 @@
 #!/usr/bin/env python3
-"""Pont Wyoming vers Pocket TTS (Kyutai, 100M paramètres, CPU).
+"""Wyoming bridge to Pocket TTS (Kyutai, 100M parameters, CPU).
 
-Pocket TTS expose un serveur FastAPI (`POST /tts`, multipart, réponse WAV
-24 kHz mono PCM 16 bits) mais pas le protocole Wyoming que Home Assistant
-attend. Ce pont traduit les deux.
+Pocket TTS exposes a FastAPI server (`POST /tts`, multipart, WAV response at
+24 kHz mono 16-bit PCM) but not the Wyoming protocol Home Assistant expects.
+This bridge translates between the two.
 
-Pas de découpage par phrase : Pocket synthétise plus vite que le temps réel
-sur ce CPU, donc la latence vient de la génération complète, pas de son
-ordonnancement. Découper n'apporterait rien et abîmerait la prosodie.
+No sentence splitting: Pocket synthesises faster than real time on this CPU, so
+latency comes from the full generation, not from its scheduling. Splitting would
+gain nothing and damage prosody.
 
-`supports_synthesize_streaming` reste FAUX. Avec ce drapeau à True, Home
-Assistant sert un WAV dont l'en-tête annonce une taille inconnue, et
-l'application Android Companion refuse de le lire : mesuré au logcat, on
-obtient `tts-start` suivi de `run-end` trois millisecondes plus tard, sans
-`tts-end` ni lecture.
+`supports_synthesize_streaming` stays FALSE. With that flag at True, Home
+Assistant serves a WAV whose header declares an unknown size, and the Android
+Companion app refuses to play it: measured in logcat, `tts-start` is followed by
+`run-end` three milliseconds later, with no `tts-end` and no playback.
 
-Variables d'environnement :
-    POCKET_URL    base du serveur Pocket  (défaut http://127.0.0.1:8090)
-    POCKET_VOICE  voix annoncée à Home Assistant (défaut estelle)
-    WYOMING_URI   écoute Wyoming          (défaut tcp://0.0.0.0:10200)
-    CHUNK_BYTES   taille des blocs audio  (défaut 8192)
+Environment variables:
+    POCKET_URL    Pocket server base      (default http://127.0.0.1:8090)
+    POCKET_VOICE  voice advertised to Home Assistant (default estelle)
+    WYOMING_URI   Wyoming listen address  (default tcp://0.0.0.0:10200)
+    CHUNK_BYTES   audio block size        (default 8192)
 """
 
 import asyncio
@@ -52,7 +51,7 @@ def wyoming_info() -> Info:
         tts=[
             TtsProgram(
                 name="pocket-tts",
-                description="Pocket TTS 100M, français, CPU",
+                description="Pocket TTS 100M, French, CPU",
                 attribution=Attribution(
                     name="Kyutai", url="https://github.com/kyutai-labs/pocket-tts"
                 ),
@@ -61,7 +60,7 @@ def wyoming_info() -> Info:
                 voices=[
                     TtsVoice(
                         name=VOICE,
-                        description=f"Voix française {VOICE}",
+                        description=f"French voice {VOICE}",
                         attribution=Attribution(
                             name="Kyutai", url="https://huggingface.co/kyutai/tts-voices"
                         ),
@@ -76,7 +75,7 @@ def wyoming_info() -> Info:
 
 
 def _multipart(fields: dict[str, str]) -> tuple[bytes, str]:
-    """Corps multipart/form-data minimal, sans dépendance HTTP externe."""
+    """Minimal multipart/form-data body, no external HTTP dependency."""
     boundary = uuid.uuid4().hex
     body = io.BytesIO()
     for name, value in fields.items():
@@ -89,7 +88,7 @@ def _multipart(fields: dict[str, str]) -> tuple[bytes, str]:
 
 
 def _synthesize_blocking(text: str) -> bytes:
-    """Appel HTTP bloquant. Exécuté dans un thread pour ne pas geler la boucle."""
+    """Blocking HTTP call, run in a thread so the event loop stays free."""
     body, content_type = _multipart({"text": text})
     request = urllib.request.Request(
         f"{POCKET_URL}/tts",
@@ -126,8 +125,8 @@ class PocketTtsHandler(AsyncEventHandler):
                 width = wav.getsampwidth()
                 channels = wav.getnchannels()
                 pcm = wav.readframes(wav.getnframes())
-        except Exception as err:  # le client Wyoming attend une réponse
-            _LOGGER.error("échec de synthèse : %s", err)
+        except Exception as err:  # the Wyoming client still expects a reply
+            _LOGGER.error("synthesis failed: %s", err)
             await self.write_event(Error(text=str(err)).event())
             return True
 
@@ -146,7 +145,7 @@ class PocketTtsHandler(AsyncEventHandler):
         await self.write_event(AudioStop().event())
 
         seconds = len(pcm) / (rate * width * channels)
-        _LOGGER.info("%d caractères → %.2f s d'audio", len(text), seconds)
+        _LOGGER.info("%d characters -> %.2f s of audio", len(text), seconds)
         return True
 
 
@@ -155,7 +154,7 @@ async def main() -> None:
         level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s"
     )
     server = AsyncServer.from_uri(URI)
-    _LOGGER.info("Ready on %s → %s (voix %s)", URI, POCKET_URL, VOICE)
+    _LOGGER.info("Ready on %s -> %s (voice %s)", URI, POCKET_URL, VOICE)
     await server.run(partial(PocketTtsHandler, wyoming_info()))
 
 

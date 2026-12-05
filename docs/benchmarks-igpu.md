@@ -1,97 +1,91 @@
-# Accélérateurs matériels : mesures sur iGPU et mise en garde
+# Hardware accelerators: iGPU measurements and a warning
 
-Toutes les valeurs de cette page viennent d'un i5-9500T avec son iGPU UHD 630,
-sous Debian 13, dans un conteneur LXC non privilégié. **Elles ne prédisent rien
-pour un autre processeur, un autre iGPU ou un GPU dédié.** Un UHD 630 date de
-2017 et partage la mémoire du système ; une carte récente ou un NPU change
-complètement le rapport de force. Ce qui suit sert à savoir quoi mesurer, pas à
-conclure à votre place.
+Every value on this page comes from an i5-9500T with its UHD 630 iGPU, running
+Debian 13 inside an unprivileged LXC container. **None of it predicts anything
+for another CPU, another iGPU, or a discrete GPU.** A UHD 630 dates from 2017 and
+shares system memory; a recent card or an NPU changes the balance entirely. What
+follows tells you what to measure, not what to conclude.
 
-## Le résultat, en une phrase
+## The result, in one sentence
 
-Sur ce matériel, les trois accélérateurs testés perdent contre le CPU. Ce n'est
-pas une loi générale, c'est une mesure locale répétée sur deux moteurs
-différents.
+On this hardware, all three accelerators tested lose to the CPU. That is not a
+general law, it is a local measurement repeated on two different engines.
 
-## Transcription : NeMo-Speech.cpp
+## Transcription: NeMo-Speech.cpp
 
-| Backend | Extrait court (rtfx) | Extrait long (rtfx) | Lecture |
+| Backend | Short clip (rtfx) | Long clip (rtfx) | Reading |
 |---|---|---|---|
-| CPU, AVX2 | 3,71 à 3,87 | idem | référence |
-| Vulkan (UHD 630) | 2,78 | 2,31 | plus lent, et l'écart grandit avec la durée |
+| CPU, AVX2 | 3.71 to 3.87 | same | reference |
+| Vulkan (UHD 630) | 2.78 | 2.31 | slower, and the gap grows with length |
 
-Le facteur temps réel est le rapport entre la durée d'audio et le temps de
-calcul : plus il est élevé, plus c'est rapide. Vulkan passe devant sur les
-premières centaines de millisecondes, le temps de transférer les tampons, puis
-perd à mesure que le flux grandit.
+The real-time factor is the ratio of audio duration to compute time: the higher,
+the faster. Vulkan leads for the first few hundred milliseconds, while buffers
+transfer, then falls behind as the stream grows.
 
-## Transcription : ONNX Runtime
+## Transcription: ONNX Runtime
 
-| Backend | Résultat |
+| Backend | Result |
 |---|---|
-| CPU, plugin OpenVINO, int8 | 614 ms pour 10 s d'audio (facteur 8,07) |
-| GPU, plugin OpenVINO | compile, transcrit correctement, reste derrière le CPU |
+| CPU, OpenVINO plugin, int8 | 614 ms for 10 s of audio (factor 8.07) |
+| GPU, OpenVINO plugin | compiles, transcribes correctly, stays behind the CPU |
 
-Faire apparaître le device GPU demande un driver Intel legacy posé à la main :
-les drivers récents ont abandonné Gen9. Une fois installé, le device se comporte
-normalement et donne des transcriptions justes. Simplement, il ne va pas plus
-vite.
+Exposing the GPU device requires installing an Intel legacy driver by hand:
+recent drivers dropped Gen9 support. Once installed, the device behaves normally
+and returns correct transcriptions. It is simply not faster.
 
-## Synthèse : Qwen3-TTS avec Vulkan
+## Synthesis: Qwen3-TTS with Vulkan
 
-| Backend | Temps par trame | Facteur temps réel |
+| Backend | Time per frame | Real-time factor |
 |---|---|---|
-| CPU | 110 ms | 3,15 |
-| Vulkan (UHD 630) | 197 ms | 5,02 |
+| CPU | 110 ms | 3.15 |
+| Vulkan (UHD 630) | 197 ms | 5.02 |
 
-Un décodeur autoregressif enchaîne des petites opérations dépendantes les unes
-des autres. Un iGPU n'a pas la puissance de calcul brut pour compenser le coût
-de lancement de chaque opération. Sur un GPU dédié, le rapport s'inverse
-probablement, mais ce n'est pas mesuré ici.
+An autoregressive decoder chains small, dependent operations. An iGPU lacks the
+raw compute to offset the launch cost of each operation. On a discrete GPU the
+balance probably flips, but that is not measured here.
 
-## Ce que ces chiffres ne disent pas
+## What these figures do not say
 
-Ils ne disent rien d'un CPU plus récent, où AVX-512 et un cache plus large
-peuvent rapprocher le CPU du GPU. Ils ne disent rien d'un NPU, absent de cette
-machine (`/dev/accel` n'existe pas). Ils ne disent rien d'un GPU dédié.
+They say nothing about a newer CPU, where AVX-512 and a larger cache can close
+the gap with a GPU. They say nothing about an NPU, absent from this machine
+(`/dev/accel` does not exist). They say nothing about a discrete GPU.
 
-Les seuls chiffres qui comptent pour votre installation sont ceux que vous
-mesurez chez vous. Prenez le même fichier audio, lancez les deux backends, trois
-passes chacun, et comparez les temps médians. Un écart inférieur à 15 % n'est pas
-un résultat, c'est du bruit.
+The only numbers that matter for your install are the ones you measure yourself.
+Take the same audio file, run both backends, three passes each, and compare
+median times. A difference under 15% is not a result, it is noise.
 
-## Comment mesurer chez vous
+## How to measure on your machine
 
-Transcription, avec le binaire compilé par `scripts/build_nemo_asr.sh` :
+Transcription, with the binary built by `scripts/build_nemo_asr.sh`:
 
 ```sh
 nemo-speech bench asr test.wav --model parakeet-tdt --device cpu --repetitions 3 --json
 nemo-speech bench asr test.wav --model parakeet-tdt --device vulkan --repetitions 3 --json
 ```
 
-Lisez `rtfx` et `latency_ms` dans le JSON. Ignorez `load_ms` : il dépend du cache
-disque et fausse la comparaison.
+Read `rtfx` and `latency_ms` from the JSON. Ignore `load_ms`: it depends on the
+disk cache and skews the comparison.
 
-Préparez l'audio en PCM 16 kHz mono, c'est ce que les deux moteurs attendent :
-
-```sh
-ffmpeg -i entree.ogg -ar 16000 -ac 1 -c:a pcm_s16le test.wav
-```
-
-Pour la synthèse, chronométrez l'appel HTTP et divisez par la durée du WAV
-obtenu :
+Prepare the audio as 16 kHz mono PCM, which both engines expect:
 
 ```sh
-time curl -s -X POST http://127.0.0.1:8090/tts -F "text=une phrase de test" -o sortie.wav
-ffprobe -v error -show_entries format=duration -of csv=p=0 sortie.wav
+ffmpeg -i input.ogg -ar 16000 -ac 1 -c:a pcm_s16le test.wav
 ```
 
-Le quotient donne le facteur temps réel. En dessous de 1, la synthèse est plus
-lente que la parole : le dialogue devient pénible quel que soit le matériel.
+For synthesis, time the HTTP call and divide by the duration of the returned
+WAV:
 
-## Si votre GPU gagne
+```sh
+time curl -s -X POST http://127.0.0.1:8090/tts -F "text=a test sentence" -o out.wav
+ffprobe -v error -show_entries format=duration -of csv=p=0 out.wav
+```
 
-Rien à changer côté Home Assistant : le pont Wyoming reste identique, seul le
-backend du moteur change. Pour NeMo-Speech.cpp, ajoutez `--device vulkan` au
-lieu de `--device cpu`. Pour Qwen3-TTS, remplacez `--device CPU` par le backend
-GPU dans `systemd/qwen-tts.service`, puis redémarrez.
+The quotient gives the real-time factor. Below 1, synthesis is slower than
+speech: dialogue becomes painful on any hardware.
+
+## If your GPU wins
+
+Nothing changes on the Home Assistant side: the Wyoming bridge stays identical,
+only the engine backend moves. For NeMo-Speech.cpp, pass `--device vulkan`
+instead of `--device cpu`. For Qwen3-TTS, replace `--device CPU` with the GPU
+backend in `systemd/qwen-tts.service`, then restart it.

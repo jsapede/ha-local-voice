@@ -1,5 +1,5 @@
 [Unit]
-Description=Pocket TTS server (Kyutai 100M, french, CPU)
+Description=Pocket TTS server (Kyutai 100M, French, CPU)
 Documentation=https://github.com/kyutai-labs/pocket-tts
 After=network-online.target
 Wants=network-online.target

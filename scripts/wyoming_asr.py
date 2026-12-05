@@ -1,22 +1,21 @@
 #!/usr/bin/env python3
-"""Serveur Wyoming d'ASR — Parakeet TDT 0.6B v3, ONNX Runtime + OpenVINO CPU.
+"""Wyoming ASR server for Parakeet TDT 0.6B v3, ONNX Runtime + OpenVINO on CPU.
 
-Home Assistant ne consomme pas un endpoint OpenAI pour la transcription : il
-parle le protocole Wyoming. Ce script sert ce protocole et réutilise le
-handler de `wyoming-onnx-asr`, en ne remplaçant que le chargement du modèle :
-le paquet officiel force `CPUExecutionProvider` et ne règle aucun thread, ce
-qui donne la configuration la plus lente des mesures.
+Home Assistant does not consume an OpenAI transcription endpoint: it speaks the
+Wyoming protocol. This script serves that protocol and reuses the
+`wyoming-onnx-asr` handler, replacing only model loading: the upstream package
+forces `CPUExecutionProvider` and sets no thread count, which produces the
+slowest configuration in our measurements.
 
-La configuration retenue ici (plugin OpenVINO, device CPU, int8, 2 threads)
-est la plus rapide mesurée sur un i5-9500T : 614 ms pour 10 s d'audio, contre
-1 521 ms pour NeMo-Speech.cpp. Le détail des mesures est dans
-`docs/measurements.md`.
+The configuration here (OpenVINO plugin, CPU device, int8, 2 threads) was the
+fastest measured on an i5-9500T: 614 ms for 10 s of audio, against 1 521 ms for
+NeMo-Speech.cpp. Details in `docs/measurements.md`.
 
-Variables d'environnement :
-    ASR_URI        écoute Wyoming        (défaut tcp://0.0.0.0:10300)
-    ASR_MODEL_DIR  dossier des modèles   (défaut /opt/ha-voice/models)
-    ASR_THREADS    threads ONNX Runtime  (défaut 2)
-    ASR_DEVICE     device OpenVINO       (défaut CPU)
+Environment variables:
+    ASR_URI        Wyoming listen address   (default tcp://0.0.0.0:10300)
+    ASR_MODEL_DIR  model directory          (default /opt/ha-voice/models)
+    ASR_THREADS    ONNX Runtime threads     (default 2)
+    ASR_DEVICE     OpenVINO device          (default CPU)
 """
 
 import asyncio
@@ -38,7 +37,7 @@ MODEL_DIR = os.environ.get("ASR_MODEL_DIR", "/opt/ha-voice/models")
 THREADS = int(os.environ.get("ASR_THREADS", "2"))
 DEVICE = os.environ.get("ASR_DEVICE", "CPU")
 
-# Les 25 langues européennes annoncées par la carte du modèle.
+# The 25 European languages advertised on the model card.
 LANGUAGES = [
     "en", "es", "fr", "de", "bg", "hr", "cs", "da", "nl", "et", "fi", "el",
     "hu", "it", "lv", "lt", "mt", "pl", "pt", "ro", "sk", "sl", "sv", "ru", "uk",
@@ -46,7 +45,7 @@ LANGUAGES = [
 
 
 def session_options() -> ort.SessionOptions:
-    """Session ONNX fixée sur le plugin OpenVINO, device CPU, N threads."""
+    """ONNX session pinned to the OpenVINO plugin, CPU device, N threads."""
     so = ort.SessionOptions()
     so.intra_op_num_threads = THREADS
     so.inter_op_num_threads = 1
@@ -57,7 +56,7 @@ def session_options() -> ort.SessionOptions:
         if d.ep_name == ovep.get_ep_name() and d.ep_metadata.get("ov_device") == DEVICE
     ]
     if not devices:
-        raise SystemExit(f"device OpenVINO {DEVICE} introuvable")
+        raise SystemExit(f"OpenVINO device {DEVICE} not found")
     so.add_provider_for_devices(devices, {})
     return so
 
@@ -76,7 +75,7 @@ def wyoming_info() -> Info:
                 models=[
                     AsrModel(
                         name=MODEL,
-                        description="Parakeet TDT 0.6B v3 (25 langues européennes)",
+                        description="Parakeet TDT 0.6B v3 (25 European languages)",
                         attribution=Attribution(
                             name="NVIDIA",
                             url="https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3",
@@ -102,7 +101,7 @@ async def main() -> None:
         sess_options=session_options(),
     )
     server = AsyncServer.from_uri(URI)
-    logging.info("Ready on %s — %s, int8, %d threads", URI, DEVICE, THREADS)
+    logging.info("Ready on %s - %s, int8, %d threads", URI, DEVICE, THREADS)
     await server.run(
         partial(NemoAsrEventHandler, wyoming_info(), {"multi": model}, asyncio.Lock())
     )

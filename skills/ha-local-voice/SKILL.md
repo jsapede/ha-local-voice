@@ -1,75 +1,75 @@
 ---
 name: ha-local-voice
-description: Installer ou adapter une chaîne vocale locale (STT Parakeet, TTS Pocket ou Qwen) branchée sur Home Assistant en Wyoming.
+description: Install or adapt a local voice chain (Parakeet STT, Pocket or Qwen TTS) served to Home Assistant over Wyoming.
 ---
 
-# Chaîne vocale locale pour Home Assistant
+# Local voice chain for Home Assistant
 
-## Quand l'utiliser
+## When to use it
 
-On demande une transcription ou une synthèse vocale qui tourne sur sa propre
-machine, sans cloud et sans GPU, et qui se branche dans Home Assistant. Le
-dépôt `jsapede/ha-local-voice` contient l'installation complète.
+Someone wants speech-to-text or text-to-speech running on their own machine,
+without cloud or GPU, wired into Home Assistant. The repository
+`jsapede/ha-local-voice` contains the full install.
 
-## Ce qu'il faut savoir avant de commencer
+## What you must understand first
 
-Home Assistant ne consomme pas d'API OpenAI pour la voix : il parle Wyoming, un
-protocole par événements sur TCP. Une transcription exposée en `POST /v1/audio/
-transcriptions` ne se branche pas telle quelle. Il faut un serveur Wyoming, ou
-un pont qui le simule.
+Home Assistant does not consume an OpenAI audio API. It speaks Wyoming, an
+event protocol over TCP. A transcription endpoint exposed as
+`POST /v1/audio/transcriptions` does not plug in as-is: you need a Wyoming
+server, or a bridge that imitates one.
 
-Deux moteurs seulement tiennent le temps réel sur un CPU de bureau sans GPU :
-Parakeet TDT 0.6B en transcription, Pocket TTS en synthèse. Qwen3-TTS rend une
-voix plus naturelle et coûte un facteur 3 sur ce même matériel.
+Only two engines hold real time on a desktop CPU without a GPU: Parakeet TDT
+0.6B for transcription, Pocket TTS for synthesis. Qwen3-TTS renders a more
+natural voice and costs a factor of 3 on that same hardware.
 
-## Installation
+## Install
 
 ```sh
 git clone https://github.com/jsapede/ha-local-voice.git
 cd ha-local-voice
 sudo ./install.sh
-/opt/ha-voice/venv/bin/python /opt/ha-voice/scripts/selftest.py
+/opt/ha-voice/venv/bin/python /opt/ha-voice/src/scripts/selftest.py
 ```
 
-`install.sh` est idempotent et accepte `--asr` ou `--tts`. Tout s'installe sous
-`/opt/ha-voice`.
+`install.sh` is idempotent and accepts `--asr` or `--tts`. Everything installs
+under `/opt/ha-voice`.
 
-## Vérifier, ne pas supposer
+## Verify, never assume
 
-`systemctl is-active` ne prouve pas qu'un service répond. Le contrôle qui vaut
-est `scripts/selftest.py` : il interroge les deux services en Wyoming, demande
-une phrase au TTS, renvoie l'audio au STT et vérifie que le texte revient.
+`systemctl is-active` does not prove a service answers. The control that counts
+is `scripts/selftest.py`: it queries both services over Wyoming, asks the TTS
+for a sentence, feeds the audio to the STT and checks that text comes back.
 
-Dans Home Assistant, `conversation.process` avec `return_response` donne le
-texte exact qui partira au TTS, sans jouer de son. C'est la façon de mesurer la
-longueur des réponses d'un agent vocal.
+In Home Assistant, `conversation.process` with `return_response` returns the
+exact text that will go to the TTS, without playing sound. That is how you
+measure a voice agent's answer length.
 
-## Décisions et pièges
+## Decisions and traps
 
-Le nombre de threads du STT se règle à 2, jamais au nombre de vCPU : dans un
-conteneur LXC, ONNX Runtime réserve tout le cpuset et devient plus lent.
+Set STT threads to 2, never to the vCPU count: inside an LXC container, ONNX
+Runtime reserves the whole cpuset and gets slower.
 
-`supports_synthesize_streaming` reste à `False`. À `True`, l'application Android
-Companion reçoit un WAV de taille inconnue et ne lit rien, alors que le test de
-voix de l'interface fonctionne.
+`supports_synthesize_streaming` stays `False`. At `True`, the Android Companion
+app receives a WAV of unknown length and plays nothing, while the web UI voice
+test still works.
 
-`wyoming-onnx-asr` n'existe pas sur PyPI, il s'installe depuis son tag GitHub.
+`wyoming-onnx-asr` does not exist on PyPI; install it from its GitHub tag.
 
-Sur le matériel de référence, Vulkan et OpenVINO GPU sont plus lents que le CPU,
-y compris pour l'iGPU. Ces mesures ne se transposent pas à un autre matériel :
-mesurer avant de conclure.
+On the reference hardware, Vulkan and OpenVINO GPU are slower than the CPU, iGPU
+included. Those measurements do not transfer to other hardware: measure before
+concluding.
 
-## Adapter la compilation
+## Adapting the build
 
-`scripts/build_nemo_asr.sh --preset cpu-asr` produit un binaire autonome
-(AVX2 selon le CPU), `--preset vulkan-asr` une version GPU. Ce binaire ne parle
-pas Wyoming : il sert au diagnostic ou à une API compatible OpenAI.
+`scripts/build_nemo_asr.sh --preset cpu-asr` produces a standalone binary
+(AVX2 depending on the CPU), `--preset vulkan-asr` a GPU build. That binary does
+not speak Wyoming: it serves diagnostics or an OpenAI-compatible API.
 
-`scripts/install_qwen_tts.sh` installe Qwen3-TTS et son pont Wyoming, à
-condition que le CPU tienne le facteur temps réel.
+`scripts/install_qwen_tts.sh` installs Qwen3-TTS and its Wyoming bridge,
+provided the CPU holds the real-time factor.
 
-## Références du dépôt
+## Repository references
 
-`README.md` pour la vue d'ensemble, `docs/home-assistant.md` pour le branchement,
-`docs/cookbook.md` pour les recettes, `docs/benchmarks-igpu.md` pour les mesures
-matérielles, `AGENTS.md` pour une installation autonome par un agent.
+`README.md` for the overview, `docs/home-assistant.md` for the wiring,
+`docs/cookbook.md` for recipes, `docs/benchmarks-igpu.md` for hardware numbers,
+`docs/agent-install.md` for unattended installation by an agent.

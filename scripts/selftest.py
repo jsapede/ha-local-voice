@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
-"""Autotest bout en bout de la chaîne Wyoming.
+"""End-to-end self-test of the Wyoming chain.
 
-1. TTS : demande une phrase au pont, vérifie qu'un WAV non vide revient.
-2. ASR : renvoie ce WAV au serveur de transcription, vérifie qu'un texte sort.
+1. TTS: ask the bridge for a sentence, check that a non-empty WAV comes back.
+2. ASR: send that WAV to the transcription server, check that text comes out.
 
-Les deux écoutent sur la boucle locale par défaut ; passez les URI en
-arguments si les services tournent ailleurs.
+Both listen on loopback by default; pass the URIs as arguments if the services
+run elsewhere.
 
-Usage :
+Usage:
     /opt/ha-voice/venv/bin/python scripts/selftest.py
     /opt/ha-voice/venv/bin/python scripts/selftest.py tcp://host:10200 tcp://host:10300
 """
@@ -25,7 +25,8 @@ from wyoming.tts import Synthesize
 
 TTS_URI = sys.argv[1] if len(sys.argv) > 1 else "tcp://127.0.0.1:10200"
 ASR_URI = sys.argv[2] if len(sys.argv) > 2 else "tcp://127.0.0.1:10300"
-PHRASE = "Bonjour, ceci est un test de la chaîne vocale locale."
+# French on purpose: it exercises the French voice and its pronunciation.
+PHRASE = "Bonjour, ceci est un test de la chaine vocale locale."
 
 
 async def describe(uri: str) -> None:
@@ -34,16 +35,16 @@ async def describe(uri: str) -> None:
         while True:
             event = await client.read_event()
             if event is None:
-                raise SystemExit(f"{uri} : pas de réponse à Describe")
+                raise SystemExit(f"{uri}: no answer to Describe")
             if Info.is_type(event.type):
                 info = Info.from_event(event)
                 if info.tts:
                     program = info.tts[0]
                     voices = ", ".join(v.name for v in program.voices)
-                    print(f"{uri} : TTS {program.name} | voix {voices} | streaming={program.supports_synthesize_streaming}")
+                    print(f"{uri}: TTS {program.name} | voice {voices} | streaming={program.supports_synthesize_streaming}")
                 for program in info.asr:
-                    languages = ",".join(program.models[0].languages[:5]) + "…"
-                    print(f"{uri} : ASR {program.name} | langues {languages}")
+                    languages = ",".join(program.models[0].languages[:5]) + "..."
+                    print(f"{uri}: ASR {program.name} | languages {languages}")
                 return
 
 
@@ -64,8 +65,8 @@ async def synthesize(text: str) -> bytes:
             elif AudioStop.is_type(event.type):
                 break
     if not pcm.getvalue():
-        raise SystemExit("TTS : aucun audio reçu")
-    print(f"TTS : {len(pcm.getvalue()) / (rate * width * channels):.2f} s d'audio à {rate} Hz")
+        raise SystemExit("TTS: no audio received")
+    print(f"TTS: {len(pcm.getvalue()) / (rate * width * channels):.2f} s of audio at {rate} Hz")
     out = io.BytesIO()
     with wave.open(out, "wb") as wav:
         wav.setnchannels(channels)
@@ -95,9 +96,9 @@ async def transcribe(wav_bytes: bytes) -> None:
         while True:
             event = await client.read_event()
             if event is None:
-                raise SystemExit("ASR : pas de transcription")
+                raise SystemExit("ASR: no transcript")
             if Transcript.is_type(event.type):
-                print(f"ASR : « {Transcript.from_event(event).text} »")
+                print(f'ASR: "{Transcript.from_event(event).text}"')
                 return
 
 
@@ -105,7 +106,7 @@ async def main() -> None:
     await describe(TTS_URI)
     await describe(ASR_URI)
     await transcribe(await synthesize(PHRASE))
-    print("OK : chaîne complète opérationnelle")
+    print("OK: full chain operational")
 
 
 asyncio.run(main())

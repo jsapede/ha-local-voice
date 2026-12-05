@@ -1,20 +1,20 @@
 #!/usr/bin/env bash
-# Compilation de NeMo-Speech.cpp, moteur de transcription alternatif.
+# Build NeMo-Speech.cpp, an alternative transcription engine.
 #
-# À quoi ça sert : disposer d'un binaire autonome, sans Python ni ONNX Runtime,
-# pour transcrire en ligne de commande ou servir une API compatible OpenAI.
-# Ce n'est PAS le chemin Wyoming utilisé par défaut : Home Assistant passe par
-# onnx-asr (voir install.sh). NeMo-Speech.cpp ne parle pas Wyoming.
+# What it is for: getting a standalone binary, no Python and no ONNX Runtime, to
+# transcribe from the command line or serve an OpenAI-compatible API.
+# This is NOT the Wyoming path used by default: Home Assistant goes through
+# onnx-asr (see install.sh). NeMo-Speech.cpp does not speak Wyoming.
 #
-# Sur le matériel de référence, il est deux fois et demie plus lent que
-# onnx-asr + OpenVINO : 1 521 ms contre 614 ms sur 10 s d'audio. À réserver au
-# diagnostic ou à un CPU où l'ONNX Runtime ne prend pas le plugin OpenVINO.
+# On the reference hardware it is two and a half times slower than onnx-asr with
+# OpenVINO: 1 521 ms against 614 ms on 10 s of audio. Reserve it for diagnostics,
+# or for a CPU where ONNX Runtime cannot load the OpenVINO plugin.
 #
-# Usage :
-#   sudo ./build_nemo_asr.sh                    # preset cpu-asr (AVX2)
+# Usage:
+#   sudo ./build_nemo_asr.sh                    # cpu-asr preset (AVX2)
 #   sudo ./build_nemo_asr.sh --preset vulkan-asr
 #   sudo ./build_nemo_asr.sh --preset both
-#   sudo ./build_nemo_asr.sh --list             # presets disponibles
+#   sudo ./build_nemo_asr.sh --list             # available presets
 set -euo pipefail
 
 SRC=${NEMO_SRC:-/opt/ha-voice/NeMo-Speech.cpp}
@@ -27,22 +27,22 @@ while [ $# -gt 0 ]; do
     --src) SRC="$2"; shift 2 ;;
     --list) LIST_ONLY=1; shift ;;
     -j) JOBS="$2"; shift 2 ;;
-    *) echo "option inconnue : $1" >&2; exit 2 ;;
+    *) echo "unknown option: $1" >&2; exit 2 ;;
   esac
 done
 
 log() { printf '\n== %s\n' "$*"; }
 
 if [ "${LIST_ONLY:-0}" = 1 ]; then
-  echo "presets : cpu-asr, vulkan-asr (cuda-asr et metal-asr existent en amont)"
-  echo "cpu-asr   : AVX2/AVX512 selon le CPU, pas de GPU requis"
-  echo "vulkan-asr: tout GPU Vulkan, y compris iGPU Intel"
+  echo "presets: cpu-asr, vulkan-asr (cuda-asr and metal-asr exist upstream)"
+  echo "cpu-asr   : AVX2/AVX512 depending on the CPU, no GPU required"
+  echo "vulkan-asr: any Vulkan GPU, Intel iGPU included"
   exit 0
 fi
 
-[ "$(id -u)" -eq 0 ] || { echo "à lancer en root" >&2; exit 1; }
+[ "$(id -u)" -eq 0 ] || { echo "must run as root" >&2; exit 1; }
 
-log "dépendances de compilation"
+log "build dependencies"
 apt-get update -qq
 apt-get install -y -qq --no-install-recommends \
   build-essential cmake ninja-build git \
@@ -53,29 +53,29 @@ if [ "$PRESET" = "vulkan-asr" ] || [ "$PRESET" = "both" ]; then
 fi
 
 if [ ! -d "$SRC/.git" ]; then
-  log "récupération de NeMo-Speech.cpp"
+  log "fetching NeMo-Speech.cpp"
   git clone --depth 1 https://github.com/NVIDIA/NeMo-Speech.cpp "$SRC"
   git -C "$SRC" submodule update --init llama.cpp
 fi
 
-# Le script du projet applique des patches ggml/llama.cpp : ne jamais appeler
-# cmake directement, sinon les sous-modules ne sont pas préparés.
-log "configuration ($PRESET)"
+# The project script patches ggml/llama.cpp: never call cmake directly, or the
+# submodules are left unprepared.
+log "configuring ($PRESET)"
 (cd "$SRC" && ./scripts/configure.sh "$PRESET")
 
-log "compilation ($PRESET, $JOBS tâches)"
+log "building ($PRESET, $JOBS jobs)"
 (cd "$SRC" && cmake --build --preset "$PRESET" -j "$JOBS")
 
 BIN="$SRC/build/$PRESET/bin/nemo-speech"
 if [ -x "$BIN" ]; then
-  log "binaire prêt"
+  log "binary ready"
   "$BIN" --version || true
-  echo "modèle : $BIN est livré sans poids. Téléchargez-les avec"
+  echo "note: $BIN ships without weights. Fetch them with"
   echo "  $BIN model list"
   echo "  $BIN pull parakeet-tdt"
-  echo "transcription :"
-  echo "  $BIN transcribe fichier.wav --model parakeet-tdt --device cpu"
+  echo "transcribe with"
+  echo "  $BIN transcribe file.wav --model parakeet-tdt --device cpu"
 else
-  echo "compilation terminée mais $BIN est absent, vérifiez la sortie ci-dessus" >&2
+  echo "build finished but $BIN is missing, check the output above" >&2
   exit 1
 fi
