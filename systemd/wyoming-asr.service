@@ -1,0 +1,19 @@
+[Unit]
+Description=Wyoming ASR - Parakeet TDT 0.6B v3 int8 / OpenVINO CPU
+Documentation=https://github.com/istupakov/onnx-asr
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=/opt/ha-voice
+Environment=ASR_THREADS=2
+Environment=ASR_DEVICE=CPU
+Environment=ASR_URI=tcp://0.0.0.0:10300
+Environment=ASR_MODEL_DIR=/opt/ha-voice/models
+ExecStart=/opt/ha-voice/venv/bin/python /opt/ha-voice/scripts/wyoming_asr.py
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target
