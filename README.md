@@ -112,9 +112,20 @@ nothing.
 
 ## Choosing an engine
 
-Two alternative engines ship with their scripts. Neither is installed by
-default, and for good reason: on the reference hardware both are slower than the
-default choice.
+| Role | Default | Alternative | Wyoming |
+|---|---|---|---|
+| STT | onnx-asr, port 10300 | NeMo-Speech.cpp (cpu-asr, vulkan-asr) | **none** |
+| TTS | Pocket TTS, port 10200 | Qwen3-TTS | port 10200, bridge included |
+
+The TTS alternative ships with its Wyoming bridge (`scripts/wyoming_qwen_tts.py`)
+and drops into Home Assistant exactly like the default, on the same port.
+
+The STT alternative ships **without** a Wyoming bridge, because the build
+produces a command-line binary and an OpenAI-compatible API, not a Wyoming
+server. There is no Home Assistant integration path for it as-is.
+
+Neither alternative is installed by default, and for good reason: on the
+reference hardware both are slower than the default choice.
 
 ### NeMo-Speech.cpp (alternative STT)
 
