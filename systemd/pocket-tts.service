@@ -1,0 +1,22 @@
+[Unit]
+Description=Pocket TTS server (Kyutai 100M, French, CPU)
+Documentation=https://github.com/kyutai-labs/pocket-tts
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=/opt/ha-voice/pocket-tts
+Environment=HF_HOME=/opt/ha-voice/hf-cache
+ExecStart=/opt/ha-voice/pocket-tts/pocket-tts serve \
+  --language french --default-voice estelle --quantize \
+  --host 127.0.0.1 --port 8090
+Restart=always
+RestartSec=5
+# The int8 model sits well under this limit; it protects the host from a
+# possible leak without hindering the load.
+MemoryHigh=1500M
+MemoryMax=2500M
+
+[Install]
+WantedBy=multi-user.target

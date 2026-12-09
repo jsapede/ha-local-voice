@@ -1,0 +1,103 @@
+# Wyoming voice stack (Parakeet STT + Pocket TTS), CPU only.
+#
+# Every value can be overridden, through an environment variable or a .env
+# file placed next to this compose file (copy .env.example to .env).
+# None is mandatory: without a .env, the stack starts with the measured
+# defaults.
+#
+# Internal ports stay fixed (10300 for STT, 10200 for TTS): only the published
+# port and the bind address change, so Home Assistant keeps the same path.
+name: ${COMPOSE_PROJECT_NAME:-ha-local-voice}
+
+x-asr-build: &asr-build
+  context: ..
+  dockerfile: docker/asr/Dockerfile
+
+x-tts-build: &tts-build
+  context: ..
+  dockerfile: docker/tts/Dockerfile
+
+services:
+  # Downloads the Parakeet model into the volume on first start (640 MB).
+  # Idempotent: does nothing when the model is already there.
+  asr-models:
+    build: *asr-build
+    image: ${ASR_IMAGE:-ha-local-voice-asr:local}
+    command:
+      - python
+      - -c
+      - |
+        import os, onnx_asr
+        p = "/models/nemo-parakeet-tdt-0.6b-v3"
+        if not os.path.isdir(p):
+            onnx_asr.load_model("nemo-parakeet-tdt-0.6b-v3", path=p, quantization="int8")
+        print("model ready:", p)
+    volumes:
+      - asr-models:/models
+    restart: "no"
+
+  asr:
+    build: *asr-build
+    image: ${ASR_IMAGE:-ha-local-voice-asr:local}
+    environment:
+      ASR_HOST: 0.0.0.0
+      ASR_PORT: "10300"
+      ASR_DEVICE: ${ASR_DEVICE:-CPU}
+      ASR_THREADS: ${ASR_THREADS:-2}
+      ASR_MODEL_DIR: /models
+      ASR_LOG_LEVEL: ${ASR_LOG_LEVEL:-INFO}
+    volumes:
+      - asr-models:/models
+    ports:
+      - "${BIND_ADDR:-0.0.0.0}:${STT_PORT:-10300}:10300"
+    # Do not cap with `cpus:`: measured on a 2-core host, a quota of 2.0 while
+    # ORT runs 2 threads saturating ~1.25 core each causes CFS throttling
+    # (median 0.890 s against 0.481 s without a cap, -45 %).
+    # Bound with ASR_THREADS, never with a CPU quota.
+    depends_on:
+      asr-models:
+        condition: service_completed_successfully
+    restart: ${RESTART_POLICY:-unless-stopped}
+
+  tts:
+    build: *tts-build
+    image: ${TTS_IMAGE:-ha-local-voice-tts:local}
+    command:
+      - /opt/pocket-tts/pocket-tts
+      - serve
+      - --language
+      - ${TTS_LANGUAGE:-french}
+      - --default-voice
+      - ${TTS_VOICE:-estelle}
+      - --quantize
+      - --host
+      - 0.0.0.0
+      - --port
+      - "8090"
+    volumes:
+      - hf-cache:/hf-cache
+    # 1500M/2500M come from the MemoryHigh/MemoryMax of the systemd unit.
+    mem_limit: ${TTS_MEM_LIMIT:-2500m}
+    restart: ${RESTART_POLICY:-unless-stopped}
+
+  tts-bridge:
+    build: *tts-build
+    image: ${TTS_IMAGE:-ha-local-voice-tts:local}
+    command: ["/opt/venv/bin/python", "/opt/ha-voice/scripts/wyoming_pocket_tts.py"]
+    environment:
+      POCKET_URL: http://tts:8090
+      POCKET_VOICE: ${TTS_VOICE:-estelle}
+      POCKET_LANGUAGE: ${TTS_LANGUAGE_CODE:-fr}
+      POCKET_TIMEOUT: ${TTS_TIMEOUT:-300}
+      WYOMING_HOST: 0.0.0.0
+      WYOMING_PORT: "10200"
+      WYOMING_LOG_LEVEL: ${WYOMING_LOG_LEVEL:-INFO}
+    ports:
+      - "${BIND_ADDR:-0.0.0.0}:${TTS_PORT:-10200}:10200"
+    depends_on:
+      - tts
+    restart: ${RESTART_POLICY:-unless-stopped}
+
+volumes:
+  asr-models:
+  hf-cache:

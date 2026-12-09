@@ -1,0 +1,18 @@
+[Unit]
+Description=Wyoming TTS bridge to Pocket TTS
+Documentation=https://github.com/kyutai-labs/pocket-tts
+After=pocket-tts.service
+Requires=pocket-tts.service
+
+[Service]
+Type=simple
+WorkingDirectory=/opt/ha-voice
+Environment=POCKET_URL=http://127.0.0.1:8090
+Environment=POCKET_VOICE=estelle
+Environment=WYOMING_URI=tcp://0.0.0.0:10200
+ExecStart=/opt/ha-voice/venv/bin/python /opt/ha-voice/scripts/wyoming_pocket_tts.py
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

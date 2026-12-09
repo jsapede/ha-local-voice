@@ -1,0 +1,19 @@
+[Unit]
+Description=Wyoming TTS bridge to Qwen3-TTS
+Documentation=https://github.com/ServeurpersoCom/qwentts.cpp
+After=qwen-tts.service
+Requires=qwen-tts.service
+
+[Service]
+Type=simple
+WorkingDirectory=/opt/ha-voice
+Environment=QWEN_TTS_URL=http://127.0.0.1:8082/v1/audio/speech
+Environment=QWEN_VOICE=vivian
+Environment=QWEN_BREATH_MS=200
+Environment=WYOMING_URI=tcp://0.0.0.0:10200
+ExecStart=/opt/ha-voice/venv/bin/python /opt/ha-voice/scripts/wyoming_qwen_tts.py
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target
